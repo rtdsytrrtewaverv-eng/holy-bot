@@ -26,6 +26,7 @@ from keyboards.user_kb import (
 from utils.subscription import check_subscription
 from utils.ui import normalize_slug_arg, paginate
 from utils.files import send_file
+from utils.formatting import send_safe
 from config import DEFAULT_HOWTO_URL
 
 logger = logging.getLogger(__name__)
@@ -34,22 +35,14 @@ user_router = Router(name="user")
 
 
 async def send_start_photo(bot: Bot, chat_id: int, text: str, reply_markup=None):
-    """Отправляет стартовое сообщение с фото, если задано."""
+    """Отправляет стартовое сообщение с фото, если задано. Плавно откатывается к тексту."""
     media = await get_media("start_photo")
     if media and media.get("file_id"):
         try:
-            await bot.send_photo(
-                chat_id=chat_id,
-                photo=media["file_id"],
-                caption=text,
-                reply_markup=reply_markup,
-                parse_mode="HTML"
-            )
-            return True
+            return await send_safe(bot, chat_id, text, photo=media["file_id"], reply_markup=reply_markup)
         except Exception:
             pass
-    await bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode="HTML", disable_web_page_preview=True)
-    return False
+    return await send_safe(bot, chat_id, text, reply_markup=reply_markup)
 
 
 async def handle_file_deeplink(message: Message, bot: Bot, payload: str):
@@ -161,21 +154,11 @@ async def send_subscribe_screen(bot: Bot, chat_id: int, slug: str, channels: lis
     media = await get_media("subscribe_photo")
     if media and media.get("file_id"):
         try:
-            await bot.send_photo(
-                chat_id=chat_id,
-                photo=media["file_id"],
-                caption=sub_text,
-                reply_markup=kb,
-                parse_mode="HTML"
-            )
+            await send_safe(bot, chat_id, sub_text, photo=media["file_id"], reply_markup=kb)
             return
         except Exception:
             pass
-    await bot.send_message(
-        chat_id, sub_text,
-        reply_markup=kb,
-        parse_mode="HTML", disable_web_page_preview=True
-    )
+    await send_safe(bot, chat_id, sub_text, reply_markup=kb)
 
 
 async def deliver_file(bot: Bot, chat_id: int, file_data: dict, user_id: int):
@@ -241,11 +224,10 @@ async def deliver_file(bot: Bot, chat_id: int, file_data: dict, user_id: int):
 
     if total_count > 1 and sent_count < total_count:
         try:
-            await bot.send_message(
-                chat_id,
+            await send_safe(
+                bot, chat_id,
                 f"⚠️ Отправлено {sent_count} из {total_count} файлов. "
-                "Часть файлов недоступна — обновите их в админке.",
-                parse_mode="HTML"
+                "Часть файлов недоступна — обновите их в админке."
             )
         except Exception:
             pass
@@ -271,41 +253,24 @@ async def deliver_file(bot: Bot, chat_id: int, file_data: dict, user_id: int):
     )
     if conf_text:
         try:
-            await bot.send_message(
-                chat_id,
-                conf_text,
-                reply_markup=delivery_kb,
-                parse_mode="HTML", disable_web_page_preview=True
-            )
+            await send_safe(bot, chat_id, conf_text, reply_markup=delivery_kb)
         except Exception as e:
             logger.error("Не удалось отправить описание файла: %s", e)
-            try:
-                await bot.send_message(
-                    chat_id, title or file_data["slug"], reply_markup=delivery_kb
-                )
-            except Exception as e2:
-                logger.error("Не удалось отправить даже простое описание: %s", e2)
     elif file_sent:
-        # Текста нет — переиспользуем кнопки на самом файле не получится,
-        # поэтому короткое служебное сообщение с кнопками.
+        # Текста нет — короткое служебное сообщение с кнопками.
         try:
-            await bot.send_message(
-                chat_id,
-                f"{title or file_data['slug']}",
-                reply_markup=delivery_kb
-            )
+            await send_safe(bot, chat_id, f"{title or file_data['slug']}", reply_markup=delivery_kb)
         except Exception as e:
             logger.error("Не удалось отправить кнопки: %s", e)
 
     # 4) Если файл не ушёл — честно сообщаем об ошибке
     if not file_sent:
-        await bot.send_message(
-            chat_id,
+        await send_safe(
+            bot, chat_id,
             "<b>Файл не удалось отправить.</b>\n\n"
             "Администратору: обновите файл в админке "
             "(Файлы → файл → Заменить файл), "
-            "так как file_id мог устареть.",
-            parse_mode="HTML"
+            "так как file_id мог устареть."
         )
 
 
@@ -454,7 +419,7 @@ async def cq_library_open(callback: CallbackQuery, bot: Bot):
 
     if await is_maintenance():
         tech_text = await get_text("tech_works")
-        await bot.send_message(user_id, tech_text, parse_mode="HTML")
+        await send_safe(bot, user_id, tech_text)
         return
 
     if not await _check_subscription_or_deny(bot, user_id, user_id):
@@ -475,7 +440,7 @@ async def _show_library(bot: Bot, chat_id: int, page: int):
 
     style = await get_button_style("button_style_library")
     kb = await library_keyboard(paged, page, total_pages, style=style)
-    await bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    await send_safe(bot, chat_id, text, reply_markup=kb)
 
 
 @user_router.callback_query(LibraryCallback.filter(F.action == "page"))

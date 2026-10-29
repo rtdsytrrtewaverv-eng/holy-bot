@@ -26,6 +26,7 @@ from keyboards.files_kb import (
 )
 from utils.ui import toast, breadcrumb, paginate, sanitize_slug
 from utils.files import extract_file, send_file, file_display_name
+from utils import formatting as fmt
 
 logger = logging.getLogger(__name__)
 
@@ -45,13 +46,13 @@ async def _file_detail_text(file_data: dict) -> str:
     else:
         files_line = "📦 <b>Вложений:</b> нет"
     return (
-        f"<b>🏠 › 📁 Файлы › 📄 {file_data['title'] or file_data['slug']}</b>\n\n"
-        f"📝 <b>Название:</b> {file_data['title'] or '—'}\n"
-        f"📄 <b>Описание:</b> {file_data['description'] or '—'}\n"
-        f"🔤 <b>Slug:</b> <code>{file_data['slug']}</code>\n"
+        f"<b>🏠 › 📁 Файлы › 📄 {fmt.escape(file_data['title'] or file_data['slug'])}</b>\n\n"
+        f"📝 <b>Название:</b> {fmt.escape(file_data['title']) or '—'}\n"
+        f"📄 <b>Описание:</b> {fmt.escape(file_data['description']) or '—'}\n"
+        f"🔤 <b>Slug:</b> <code>{fmt.escape(file_data['slug'])}</code>\n"
         f"📎 <b>Основной файл:</b> {main_line} ({file_data['file_type']})\n"
         f"{files_line}\n"
-        f"🔗 <b>Ссылка «Как уст.»:</b> {file_data['howto_url'] or '(по умолчанию)'}\n"
+        f"🔗 <b>Ссылка «Как уст.»:</b> {fmt.escape(file_data['howto_url']) or '(по умолчанию)'}\n"
         f"🖼 <b>Обложка:</b> {has_img}\n"
         f"📚 <b>В библиотеке:</b> {in_lib}\n"
         f"📥 <b>Скачиваний:</b> {file_data['downloads']}\n"
@@ -150,6 +151,7 @@ async def add_file_step_slug(message: Message, state: FSMContext):
     await state.set_state(AddFileStates.title)
     await message.answer(
         "<b>📝 Введите название файла</b>\n\n"
+        f"{fmt.hint()}\n\n"
         "Или отправьте <code>-</code> чтобы пропустить.",
         parse_mode="HTML"
     )
@@ -166,6 +168,7 @@ async def add_file_step_title(message: Message, state: FSMContext):
     await state.set_state(AddFileStates.description)
     await message.answer(
         "<b>📄 Введите описание файла</b>\n\n"
+        f"{fmt.hint()}\n\n"
         "Или отправьте <code>-</code> чтобы пропустить.",
         parse_mode="HTML"
     )
@@ -327,6 +330,7 @@ async def cq_batch_done(callback: CallbackQuery, state: FSMContext):
         f"<b>📝 Файлов в очереди: {len(batch)}</b>\n\n"
         "Введите <b>название</b> — оно будет у всех файлов.\n"
         "Если у файла было своё название (фото с подписью), оно сохранится отдельно.\n"
+        f"{fmt.hint(short=True)}\n\n"
         "Отправьте <code>-</code> чтобы пропустить.",
         parse_mode="HTML"
     )
@@ -357,6 +361,7 @@ async def batch_step_title(message: Message, state: FSMContext):
     await state.set_state(BatchFileStates.description)
     await message.answer(
         "<b>📄 Введите описание для всех файлов</b>\n\n"
+        f"{fmt.hint()}\n\n"
         "Или отправьте <code>-</code> чтобы пропустить.",
         parse_mode="HTML"
     )
@@ -597,8 +602,8 @@ async def cq_file_edit_field(callback: CallbackQuery, callback_data: FileCallbac
         if len(current_str) > 300:
             current_str = current_str[:300] + "…"
         hint = {
-            "title": "\n\nОтправьте <code>-</code>, чтобы очистить.",
-            "description": "\n\nОтправьте <code>-</code>, чтобы очистить.",
+            "title": f"\n\n{fmt.hint(short=True)}\n\nОтправьте <code>-</code>, чтобы очистить.",
+            "description": f"\n\n{fmt.hint(short=True)}\n\nОтправьте <code>-</code>, чтобы очистить.",
             "howto_url": "\n\nОтправьте <code>-</code>, чтобы вернуть ссылку по умолчанию.",
             "slug": "\n\n<i>Меняйте осторожно — старые ссылки перестанут работать.</i>",
         }[field]

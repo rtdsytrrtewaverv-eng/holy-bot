@@ -16,6 +16,7 @@ from states import EditTextStates, EditMediaStates
 from keyboards.texts_kb import texts_menu, texts_list_kb, medias_menu_kb, media_edit_kb
 from keyboards.common_kb import back_and_menu
 from utils.ui import toast, breadcrumb
+from utils import formatting as fmt
 
 texts_router = Router(name="texts")
 
@@ -70,9 +71,9 @@ async def cq_texts_edit(callback: CallbackQuery, callback_data: TextCallback, st
     await state.update_data(text_key=key)
     await callback.message.edit_text(
         f"<b>✏️ Редактирование: {label}</b>\n\n"
-        f"<b>Текущее значение:</b>\n<code>{current[:500]}</code>\n\n"
-        f"Отправьте новый текст. Поддерживается HTML.\n"
-        f"Используйте /cancel для отмены.",
+        f"<b>Текущее значение:</b>\n<code>{fmt.escape(current[:500])}</code>\n\n"
+        f"{fmt.hint()}\n\n"
+        f"Отправьте новый текст. Используйте /cancel для отмены.",
         parse_mode="HTML"
     )
     await callback.answer()

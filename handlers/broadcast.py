@@ -18,6 +18,7 @@ from keyboards.common_kb import back_and_menu
 from utils.ui import toast, breadcrumb
 from utils.files import extract_file
 from utils.broadcast_handler import execute_broadcast
+from utils import formatting as fmt
 
 broadcast_router = Router(name="broadcast")
 
@@ -59,8 +60,8 @@ async def cq_broadcast_new(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "<b>📣 Новая рассылка</b>\n\n"
         "Отправьте сообщение для рассылки:\n"
-        "• Текст (поддерживает HTML)\n"
-        "• Любой файл: фото, видео, документ, аудио, GIF и т.д.\n\n"
+        "• Текст, файл или фото с подписью (фото, видео, документ, аудио, GIF и т.д.)\n\n"
+        f"{fmt.hint(short=True)}\n\n"
         "Используйте /cancel для отмены.\n"
         "Затем вы сможете добавить кнопку.",
         parse_mode="HTML"

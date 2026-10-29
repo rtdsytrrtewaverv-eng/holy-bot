@@ -10,6 +10,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramRetryAfter, TelegramForbiddenError
 from database import get_all_users, update_broadcast
 from utils.files import send_file
+from utils.formatting import send_safe
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +47,10 @@ async def execute_broadcast(
         user_id = user["user_id"]
         try:
             if message_type == "text":
-                await bot.send_message(
-                    chat_id=user_id,
-                    text=message_content,
+                await send_safe(
+                    bot, user_id,
+                    message_content,
                     reply_markup=reply_markup,
-                    parse_mode="HTML",
-                    disable_web_page_preview=True
                 )
             else:
                 # Любой файл: фото, видео, документ, аудио, GIF и т.д.
