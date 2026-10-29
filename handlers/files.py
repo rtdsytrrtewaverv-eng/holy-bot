@@ -36,16 +36,20 @@ async def _file_detail_text(file_data: dict) -> str:
     in_lib = "✅ Да" if file_data.get("in_library") else "❌ Нет"
     has_img = "✅ Есть" if file_data.get("image_file_id") else "— Нет"
     items_count = await count_file_items(file_data["id"])
-    if items_count:
-        files_line = f"📦 <b>Вложений:</b> {items_count} (составная запись)"
+    if file_data.get("file_id"):
+        main_line = "✅ Есть"
     else:
-        files_line = "📎 <b>Файл:</b> одиночный"
+        main_line = "— Нет (файл будет выдан только из вложений)"
+    if items_count:
+        files_line = f"📦 <b>Вложений:</b> {items_count}"
+    else:
+        files_line = "📦 <b>Вложений:</b> нет"
     return (
         f"<b>🏠 › 📁 Файлы › 📄 {file_data['title'] or file_data['slug']}</b>\n\n"
         f"📝 <b>Название:</b> {file_data['title'] or '—'}\n"
         f"📄 <b>Описание:</b> {file_data['description'] or '—'}\n"
         f"🔤 <b>Slug:</b> <code>{file_data['slug']}</code>\n"
-        f"📎 <b>Тип:</b> {file_data['file_type']}\n"
+        f"📎 <b>Основной файл:</b> {main_line} ({file_data['file_type']})\n"
         f"{files_line}\n"
         f"🔗 <b>Ссылка «Как уст.»:</b> {file_data['howto_url'] or '(по умолчанию)'}\n"
         f"🖼 <b>Обложка:</b> {has_img}\n"
@@ -613,7 +617,8 @@ async def cq_file_edit_field(callback: CallbackQuery, callback_data: FileCallbac
         await state.update_data(file_id=file_id)
         await callback.message.edit_text(
             "<b>📂 Замена основного файла</b>\n\n"
-            "Отправьте новый файл — он заменит текущий основной файл записи.\n"
+            "Отправьте новый файл — он заменит <b>основной</b> файл записи.\n"
+            "Вложения (📦) при этом сохранятся.\n"
             "Тип определяется автоматически (документ, видео, аудио и т.д.).\n\n"
             "Используйте /cancel для отмены.",
             reply_markup=back_markup,
@@ -692,14 +697,28 @@ async def edit_file_file(message: Message, state: FSMContext, bot: Bot):
     data = await state.get_data()
     file_id_db = data["file_id"]
 
+    # "-" убирает основной файл (остаются только вложения)
+    if message.text and message.text.strip() == "-":
+        await update_file(file_id_db, file_id="", file_type="document")
+        await state.clear()
+        await message.answer(
+            "🗑 Основной файл удалён. Выдача будет строиться только из вложений 📦."
+        )
+        await _send_file_detail_msg(message, file_id_db)
+        return
+
     file_type, new_file_id = extract_file(message)
     if not new_file_id:
-        await message.answer("❌ Не вижу вложения. Отправьте файл или /cancel.")
+        await message.answer(
+            "❌ Не вижу вложения. Отправьте файл, <code>-</code> чтобы убрать основной файл, "
+            "или /cancel.",
+            parse_mode="HTML"
+        )
         return
 
     await update_file(file_id_db, file_id=new_file_id, file_type=file_type)
     await state.clear()
-    await message.answer("✅ Файл обновлён.")
+    await message.answer("✅ Основной файл обновлён.")
 
     await _send_file_detail_msg(message, file_id_db)
 
@@ -785,18 +804,12 @@ async def cq_file_preview(callback: CallbackQuery, callback_data: FileCallback):
         return
 
     await callback.answer("📤 Отправляю предпросмотр...")
+    chat_id = callback.message.chat.id
     try:
-        items = await get_file_items(file_data["id"])
-        if items:
-            for it in items:
-                await send_file(callback.bot, callback.message.chat.id, it["item_type"], it["item_file_id"])
-        else:
-            await send_file(
-                callback.bot,
-                callback.message.chat.id,
-                file_data["file_type"],
-                file_data["file_id"],
-            )
+        if file_data.get("file_id"):
+            await send_file(callback.bot, chat_id, file_data["file_type"], file_data["file_id"])
+        for it in await get_file_items(file_data["id"]):
+            await send_file(callback.bot, chat_id, it["item_type"], it["item_file_id"])
     except Exception as e:
         logger.error("Ошибка предпросмотра файла: %s", e)
         await callback.answer(f"❌ Ошибка: {e}", show_alert=True)

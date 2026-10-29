@@ -455,12 +455,12 @@ async def update_file_field(file_id: int, field: str, value):
         await db.close()
 
 
-async def update_file(file_id: int, **kwargs):
-    """Обновление полей файла."""
+async def update_file(entry_id: int, **kwargs):
+    """Обновление полей файла (entry_id — id записи, kwargs — поля)."""
     if not kwargs:
         return
     set_clause = ", ".join(f"{k} = ?" for k in kwargs)
-    values = list(kwargs.values()) + [file_id]
+    values = list(kwargs.values()) + [entry_id]
     db = await get_db()
     try:
         await db.execute(f"UPDATE files SET {set_clause} WHERE id = ?", values)

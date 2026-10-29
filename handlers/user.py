@@ -201,31 +201,35 @@ async def deliver_file(bot: Bot, chat_id: int, file_data: dict, user_id: int):
         except Exception as e:
             logger.error("Не удалось отправить обложку файла: %s", e)
 
-    # 1) Отправляем файл(ы). Если запись составная — отправляем все вложения.
+    # 1) Отправляем основной файл (если задан) и все вложения.
+    #    Основной файл идёт первым, затем — дополнительные вложения.
     items = await get_file_items(file_data["id"])
     file_sent = False
     sent_count = 0
-    if items:
-        for it in items:
-            try:
-                await send_file(bot, chat_id, it["item_type"], it["item_file_id"])
-                file_sent = True
-                sent_count += 1
-            except Exception as e:
-                logger.error(
-                    "Вложение id=%s (%s) не отправлено для slug=%r: %s",
-                    it.get("id"), it.get("item_type"), file_data.get("slug"), e
-                )
-    else:
+    total_count = 0
+
+    if file_data.get("file_id"):
+        total_count += 1
         try:
             await send_file(bot, chat_id, file_data["file_type"], file_data["file_id"])
             file_sent = True
             sent_count += 1
         except Exception as e:
             logger.error(
-                "Не удалось отправить файл slug=%r file_type=%r file_id=%r: %s",
-                file_data.get("slug"), file_data.get("file_type"),
-                str(file_data.get("file_id"))[:40], e
+                "Не удалось отправить основной файл slug=%r type=%r: %s",
+                file_data.get("slug"), file_data.get("file_type"), e
+            )
+
+    for it in items:
+        total_count += 1
+        try:
+            await send_file(bot, chat_id, it["item_type"], it["item_file_id"])
+            file_sent = True
+            sent_count += 1
+        except Exception as e:
+            logger.error(
+                "Вложение id=%s (%s) не отправлено для slug=%r: %s",
+                it.get("id"), it.get("item_type"), file_data.get("slug"), e
             )
 
     if file_sent:
@@ -235,12 +239,12 @@ async def deliver_file(bot: Bot, chat_id: int, file_data: dict, user_id: int):
         except Exception as e:
             logger.error("Не удалось обновить счётчики скачиваний: %s", e)
 
-    if items and sent_count < len(items):
+    if total_count > 1 and sent_count < total_count:
         try:
             await bot.send_message(
                 chat_id,
-                f"⚠️ Отправлено {sent_count} из {len(items)} файлов. "
-                "Часть вложений недоступна — обновите их в админке.",
+                f"⚠️ Отправлено {sent_count} из {total_count} файлов. "
+                "Часть файлов недоступна — обновите их в админке.",
                 parse_mode="HTML"
             )
         except Exception:
@@ -369,24 +373,31 @@ async def cq_download_file(callback: CallbackQuery, callback_data: DownloadCallb
 
     await callback.answer("📥 Отправляю...")
 
-    try:
-        items = await get_file_items(file_data["id"])
-        if items:
-            ok = 0
-            for it in items:
-                try:
-                    await send_file(bot, user_id, it["item_type"], it["item_file_id"])
-                    ok += 1
-                except Exception as e:
-                    logger.error("Вложение id=%s не отправлено: %s", it.get("id"), e)
-            if ok < len(items):
-                await bot.send_message(user_id, f"⚠️ Отправлено {ok} из {len(items)} файлов.")
-        else:
+    items = await get_file_items(file_data["id"])
+    ok = 0
+    total = 0
+    if file_data.get("file_id"):
+        total += 1
+        try:
             await send_file(bot, user_id, file_data["file_type"], file_data["file_id"])
-    except Exception as e:
-        logger.error("Ошибка отправки файла по кнопке: %s", e)
+            ok += 1
+        except Exception as e:
+            logger.error("Основной файл не отправлен: %s", e)
+    for it in items:
+        total += 1
+        try:
+            await send_file(bot, user_id, it["item_type"], it["item_file_id"])
+            ok += 1
+        except Exception as e:
+            logger.error("Вложение id=%s не отправлено: %s", it.get("id"), e)
+    if total == 0:
+        await callback.answer("❌ У записи нет файлов", show_alert=True)
+        return
+    if ok == 0:
         await callback.answer("❌ Ошибка отправки", show_alert=True)
         return
+    if ok < total:
+        await bot.send_message(user_id, f"⚠️ Отправлено {ok} из {total} файлов.")
 
     await increment_file_downloads(slug)
     await increment_downloads(user_id)
