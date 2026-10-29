@@ -293,7 +293,8 @@ async def cq_subscribe_check(callback: CallbackQuery, callback_data: SubsCallbac
 
     subscribed, _ = await check_subscription(bot, user_id)
     if subscribed:
-        await callback.answer("✅ Подписка подтверждена!", show_alert=True)
+        # Тихая проверка: ничего лишнего не показываем, сразу выдаём файл.
+        await callback.answer()
         try:
             await callback.message.delete()
         except Exception:
@@ -491,7 +492,8 @@ async def cq_library_check(callback: CallbackQuery, bot: Bot):
     if not subscribed:
         await callback.answer("Вы ещё не подписаны!", show_alert=True)
         return
-    await callback.answer("Подписка подтверждена!")
+    # Тихая проверка: без всплывающего «Подписка подтверждена».
+    await callback.answer()
     try:
         await callback.message.delete()
     except Exception:

@@ -176,6 +176,25 @@ async def init_db():
         await _add_column_if_missing(db, "files", "in_library", "INTEGER DEFAULT 1")
         await _add_column_if_missing(db, "files", "sort_order", "INTEGER DEFAULT 0")
 
+        # Миграция: убираем старый шаблон «Подписка подтверждена!» из выдачи,
+        # чтобы у тех, кто уже подписан, не показывался лишний текст.
+        try:
+            cur = await db.execute(
+                "SELECT value FROM texts WHERE key = 'subscription_confirmed'"
+            )
+            row = await cur.fetchone()
+            if row and row["value"] and (
+                "Подписка подтверждена" in row["value"] or "🎁" in row["value"]
+            ):
+                await db.execute(
+                    "UPDATE texts SET value = ? WHERE key = 'subscription_confirmed'",
+                    ("<b>{title}</b>\n\n{description}",)
+                )
+                logger.info("Миграция: обновлён шаблон subscription_confirmed")
+        except Exception:
+            pass
+        await db.commit()
+
         # Настройки оформления по умолчанию
         style_defaults = {
             "button_style_main": "primary",       # цвет кнопок меню/библиотеки
