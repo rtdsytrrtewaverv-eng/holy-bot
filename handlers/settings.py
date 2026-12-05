@@ -51,12 +51,14 @@ async def settings_menu_handler(callback: CallbackQuery):
     lib = await get_setting("library_enabled")
     search = await get_setting("library_search_enabled")
     ad = await get_setting("ad_enabled")
+    view = await get_setting("library_view")
 
     sub_status = "✅ Включена" if sub_req == "1" else "❌ Выключена"
     maint_status = "🚧 Включены" if maint == "1" else "✅ Выключены"
     lib_status = "✅ Включена" if lib != "0" else "❌ Выключена"
     search_status = "✅ Включён" if search != "0" else "❌ Выключен"
     ad_status = "✅ Включена" if ad == "1" else "❌ Выключена"
+    view_status = "🛍 Витрина (виджет)" if view == "store" else "📋 Список"
 
     text = (
         f"{breadcrumb('🏠', '⚙️ Настройки')}\n\n"
@@ -64,6 +66,7 @@ async def settings_menu_handler(callback: CallbackQuery):
         f"🔒 <b>Проверка подписки:</b> {sub_status}\n"
         f"🚧 <b>Тех.работы:</b> {maint_status}\n"
         f"📚 <b>Библиотека:</b> {lib_status}\n"
+        f"🛍 <b>Вид библиотеки:</b> {view_status}\n"
         f"🔎 <b>Поиск в библиотеке:</b> {search_status}\n"
         f"📰 <b>Реклама:</b> {ad_status}\n"
         f"━━━━━━━━━━━━━━━━\n"
@@ -74,6 +77,7 @@ async def settings_menu_handler(callback: CallbackQuery):
     builder.button(text="🔒 Вкл/Выкл подписку", callback_data=SettingsCallback(action="toggle_subscribe"))
     builder.button(text="🚧 Вкл/Выкл тех.работы", callback_data=SettingsCallback(action="toggle_maintenance"))
     builder.button(text="📚 Вкл/Выкл библиотеку", callback_data=SettingsCallback(action="toggle_library"))
+    builder.button(text="🛍 Вид: список/витрина", callback_data=SettingsCallback(action="toggle_view"))
     builder.button(text="🔎 Вкл/Выкл поиск", callback_data=SettingsCallback(action="toggle_search"))
     builder.button(text="📰 Реклама в библиотеке", callback_data=SettingsCallback(action="ads"))
     builder.button(text="🎨 Цвета кнопок", callback_data=SettingsCallback(action="styles"))
@@ -203,6 +207,20 @@ async def cq_toggle_library(callback: CallbackQuery):
     new_val = "1" if current == "0" else "0"
     await set_setting("library_enabled", new_val)
     await callback.answer(f"✅ Библиотека {'включена' if new_val == '1' else 'выключена'}", show_alert=True)
+    await settings_menu_handler(callback)
+
+
+@settings_router.callback_query(SettingsCallback.filter(F.action == "toggle_view"))
+async def cq_toggle_view(callback: CallbackQuery):
+    if not await is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа", show_alert=True)
+        return
+
+    current = await get_setting("library_view")
+    new_val = "store" if current != "store" else "list"
+    await set_setting("library_view", new_val)
+    label = "Витрина (виджет)" if new_val == "store" else "Список"
+    await callback.answer(f"✅ Вид библиотеки: {label}", show_alert=True)
     await settings_menu_handler(callback)
 
 

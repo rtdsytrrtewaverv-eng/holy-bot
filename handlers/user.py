@@ -437,10 +437,33 @@ async def cq_library_open(callback: CallbackQuery, bot: Bot):
 
 
 async def _send_library_ad(bot: Bot, chat_id: int):
-    """Отправляет рекламный блок в библиотеке, если он включён."""
-    from database import get_setting, get_media
+    """
+    Отправляет рекламный блок в библиотеке, если он включён.
+    Если задан виджет рекламы (ad_widget_id) — отправляет его как rich-виджет.
+    """
+    from database import get_setting, get_media, get_widget
     if await get_setting("ad_enabled") != "1":
         return
+
+    # 1) Реклама-виджет (rich message)
+    try:
+        ad_widget_id = int(await get_setting("ad_widget_id") or 0)
+    except (TypeError, ValueError):
+        ad_widget_id = 0
+    if ad_widget_id:
+        w = await get_widget(ad_widget_id)
+        if w and w.get("is_active"):
+            from utils.rich import send_widget
+            await send_widget(
+                bot, chat_id,
+                html=w.get("html") or "",
+                photo_id=w.get("photo_id") or "",
+                button_text=w.get("button_text") or "",
+                button_url=w.get("button_url") or "",
+            )
+            return
+
+    # 2) Обычная реклама (текст + фото + кнопка)
     ad_text = (await get_setting("ad_text")).strip()
     ad_btn_text = (await get_setting("ad_button_text")).strip()
     ad_btn_url = (await get_setting("ad_button_url")).strip()
@@ -468,6 +491,7 @@ async def _show_library(bot: Bot, chat_id: int, page: int, query: str = None):
     """
     Показывает библиотеку. Если query задан — результаты поиска,
     иначе — полный список приложений. Реклама — сверху/снизу по настройке.
+    При library_view = store — красивая витрина-виджет (rich message).
     """
     from database import get_setting
     is_search = query is not None
@@ -504,7 +528,21 @@ async def _show_library(bot: Bot, chat_id: int, page: int, query: str = None):
     if ad_pos == "top":
         await _send_library_ad(bot, chat_id)
 
-    await send_safe(bot, chat_id, text, reply_markup=kb)
+    view = await get_setting("library_view")
+    use_store = (view == "store") and not is_search
+
+    if use_store:
+        # Красивая витрина-виджет со всеми приложениями
+        me = await bot.get_me()
+        from utils.store import build_store_html, rich_to_telegram_html
+        subtitle = (await get_text("library_text")).strip()
+        subtitle = subtitle.replace("{title}", "").strip()
+        store_html = build_store_html(files, title, subtitle, me.username)
+        fallback = rich_to_telegram_html(store_html) + "\n\n<i>Выберите приложение кнопкой ниже:</i>"
+        from utils.rich import send_widget
+        await send_widget(bot, chat_id, store_html, fallback_text=fallback, reply_markup=kb)
+    else:
+        await send_safe(bot, chat_id, text, reply_markup=kb)
 
     if ad_pos != "top":
         await _send_library_ad(bot, chat_id)

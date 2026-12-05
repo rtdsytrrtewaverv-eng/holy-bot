@@ -27,6 +27,7 @@ ads_router = Router(name="ads")
 
 def _ads_menu_kb():
     builder = InlineKeyboardBuilder()
+    builder.button(text="🧩 Виджет-реклама (rich)", callback_data=AdCallback(action="widget_menu"))
     builder.button(text="✏️ Текст рекламы", callback_data=AdCallback(action="edit_text"))
     builder.button(text="🖼 Фото рекламы", callback_data=AdCallback(action="edit_photo"))
     builder.button(text="🔗 Кнопка: текст", callback_data=AdCallback(action="edit_button"))
@@ -52,6 +53,16 @@ async def ads_menu_handler(callback: CallbackQuery):
     media = await get_media("ad_photo")
     has_photo = bool(media and media.get("file_id"))
 
+    from database import get_widget
+    try:
+        wid = int(await get_setting("ad_widget_id") or 0)
+    except (TypeError, ValueError):
+        wid = 0
+    widget_name = "—"
+    if wid:
+        w = await get_widget(wid)
+        widget_name = (w.get("title") if w else None) or f"ID {wid}"
+
     status = "✅ Включена" if enabled else "❌ Выключена"
     preview = (text[:100] + "…") if len(text) > 100 else (text or "—")
 
@@ -59,10 +70,11 @@ async def ads_menu_handler(callback: CallbackQuery):
         f"<b>📰 Реклама в библиотеке</b>\n\n"
         f"Статус: {status}\n"
         f"Позиция: {'⬆️ Сверху' if pos == 'top' else '⬇️ Снизу'}\n"
+        f"🧩 Виджет-реклама: <b>{fmt.escape(widget_name)}</b>\n"
         f"Фото: {'✅ Есть' if has_photo else '— Нет'}\n"
         f"Кнопка: {fmt.escape(btn) if btn else '—'} → {fmt.escape(url) if url else '—'}\n\n"
         f"<b>Текст:</b>\n<i>{fmt.escape(preview)}</i>\n\n"
-        f"{fmt.hint(short=True)}"
+        f"<i>Если выбран виджет — показывается он, иначе обычная реклама ниже.</i>"
     )
 
     try:
@@ -72,6 +84,50 @@ async def ads_menu_handler(callback: CallbackQuery):
     except Exception:
         pass
     await callback.answer()
+
+
+@ads_router.callback_query(AdCallback.filter(F.action == "widget_menu"))
+async def cq_ads_widget_menu(callback: CallbackQuery):
+    if not await is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа", show_alert=True)
+        return
+    from database import get_widgets
+    widgets = await get_widgets()
+    try:
+        cur = int(await get_setting("ad_widget_id") or 0)
+    except (TypeError, ValueError):
+        cur = 0
+
+    builder = InlineKeyboardBuilder()
+    mark_off = "✅ " if cur == 0 else ""
+    builder.button(text=f"{mark_off}🚫 Без виджета (обычная реклама)", callback_data=AdCallback(action="set_widget", value="0"))
+    for w in widgets:
+        mark = "✅ " if cur == w["id"] else ""
+        label = (w.get("title") or f"Виджет #{w['id']}")[:35]
+        builder.button(
+            text=f"{mark}🧩 {label}",
+            callback_data=AdCallback(action="set_widget", value=str(w["id"]))
+        )
+    builder.button(text="⬅️ Назад", callback_data=AdCallback(action="menu"))
+    builder.adjust(1)
+    await callback.message.edit_text(
+        "<b>🧩 Виджет-реклама</b>\n\n"
+        "Выберите виджет, который будет показываться как реклама в библиотеке.\n"
+        "Виджеты создаются в разделе <b>👑 Админка → 📰 Виджеты</b>.",
+        reply_markup=builder.as_markup(),
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+
+@ads_router.callback_query(AdCallback.filter(F.action == "set_widget"))
+async def cq_ads_set_widget(callback: CallbackQuery, callback_data: AdCallback):
+    if not await is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа", show_alert=True)
+        return
+    await set_setting("ad_widget_id", callback_data.value or "0")
+    await callback.answer("✅ Виджет-реклама выбран", show_alert=True)
+    await ads_menu_handler(callback)
 
 
 @ads_router.callback_query(AdCallback.filter(F.action == "menu"))
@@ -109,6 +165,26 @@ async def cq_ads_preview(callback: CallbackQuery, bot: Bot):
         await callback.answer("⛔ Нет доступа", show_alert=True)
         return
     await callback.answer("👁 Отправляю предпросмотр…")
+
+    # Если выбран виджет-реклама — показываем его
+    try:
+        wid = int(await get_setting("ad_widget_id") or 0)
+    except (TypeError, ValueError):
+        wid = 0
+    if wid:
+        from database import get_widget
+        from utils.rich import send_widget
+        w = await get_widget(wid)
+        if w:
+            await send_widget(
+                bot, callback.from_user.id,
+                html=w.get("html") or "",
+                photo_id=w.get("photo_id") or "",
+                button_text=w.get("button_text") or "",
+                button_url=w.get("button_url") or "",
+            )
+            return
+
     text = await get_setting("ad_text")
     btn = await get_setting("ad_button_text")
     url = await get_setting("ad_button_url")

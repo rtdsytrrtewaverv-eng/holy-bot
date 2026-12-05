@@ -23,11 +23,14 @@ def _rich_supported_error(e: Exception) -> bool:
 
 async def send_widget(bot, chat_id: int, html: str, photo_id: str = "",
                       button_text: str = "", button_url: str = "",
-                      reply_markup=None):
+                      reply_markup=None, fallback_text: str = None,
+                      use_rich: bool = True):
     """
     Отправляет HTML-виджет. Сначала пробует send_rich_message (встроенный
     HTML-виджет Telegram), при неудаче — обычное сообщение с HTML и фото.
 
+    fallback_text — готовый Telegram-HTML для отката (если None — конвертируем).
+    use_rich — если False, сразу отправляем обычным сообщением.
     Возвращает True при успехе.
     """
     from aiogram.types import InputRichMessage, InlineKeyboardMarkup, InlineKeyboardButton
@@ -41,26 +44,30 @@ async def send_widget(bot, chat_id: int, html: str, photo_id: str = "",
         ]])
 
     # 1) Пробуем настоящий rich message
-    try:
-        await bot.send_rich_message(
-            chat_id=chat_id,
-            rich_message=InputRichMessage(html=html),
-            reply_markup=markup,
-        )
-        return True
-    except TelegramBadRequest as e:
-        if not _rich_supported_error(e):
-            logger.warning("send_rich_message не сработал: %s", e)
-    except Exception as e:
-        logger.warning("send_rich_message недоступен: %s", e)
+    if use_rich:
+        try:
+            await bot.send_rich_message(
+                chat_id=chat_id,
+                rich_message=InputRichMessage(html=html),
+                reply_markup=markup,
+            )
+            return True
+        except TelegramBadRequest as e:
+            if not _rich_supported_error(e):
+                logger.warning("send_rich_message не сработал: %s", e)
+        except Exception as e:
+            logger.warning("send_rich_message недоступен: %s", e)
 
     # 2) Откат: обычное сообщение (с фото, если задано)
     from utils.formatting import send_safe
+    if fallback_text is None:
+        from utils.store import rich_to_telegram_html
+        fallback_text = rich_to_telegram_html(html)
     try:
         if photo_id:
-            await send_safe(bot, chat_id, html, photo=photo_id, reply_markup=markup)
+            await send_safe(bot, chat_id, fallback_text, photo=photo_id, reply_markup=markup)
         else:
-            await send_safe(bot, chat_id, html, reply_markup=markup)
+            await send_safe(bot, chat_id, fallback_text, reply_markup=markup)
         return True
     except Exception as e:
         logger.error("Не удалось отправить виджет даже как текст: %s", e)

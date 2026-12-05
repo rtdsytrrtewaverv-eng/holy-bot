@@ -226,12 +226,14 @@ async def init_db():
             "button_style_back": "primary",        # цвет кнопки «Главное меню»
             "library_enabled": "1",
             "library_search_enabled": "1",         # поиск в библиотеке
+            "library_view": "list",                # list | store (витрина-виджет)
             # Реклама в библиотеке
             "ad_enabled": "0",
             "ad_text": "",
             "ad_button_text": "",
             "ad_button_url": "",
             "ad_position": "top",                  # top | bottom
+            "ad_widget_id": "0",                   # ID виджета для рекламы (0 = нет)
         }
         for k, v in style_defaults.items():
             await db.execute(
