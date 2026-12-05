@@ -329,6 +329,13 @@ async def cq_main_menu(callback: CallbackQuery, bot: Bot):
         await callback.message.delete()
     except Exception:
         pass
+    # Удаляем рекламный виджет библиотеки, если он висит
+    prev = _ad_widget_msgs.pop(user_id, None)
+    if prev:
+        try:
+            await bot.delete_message(user_id, prev)
+        except Exception:
+            pass
     await _send_start(bot, user_id, user_id, username, first_name)
     await callback.answer()
 
@@ -433,132 +440,185 @@ async def cq_library_open(callback: CallbackQuery, bot: Bot):
     if not await _check_subscription_or_deny(bot, user_id, user_id):
         return
 
-    await _show_library(bot, user_id, page=0)
+    await _show_library(bot, user_id, page=0, send_ad_widget=True)
 
 
-async def _send_library_ad(bot: Bot, chat_id: int):
+async def _get_ad_button():
+    """Возвращает (text, url) рекламной кнопки или None."""
+    from database import get_setting
+    if await get_setting("ad_enabled") != "1":
+        return None
+    btn = (await get_setting("ad_button_text")).strip()
+    url = (await get_setting("ad_button_url")).strip()
+    if btn and url:
+        return (btn, url)
+    return None
+
+
+async def _ad_inline_text():
     """
-    Отправляет рекламный блок в библиотеке, если он включён.
-    Если задан виджет рекламы (ad_widget_id) — отправляет его как rich-виджет.
+    Возвращает inline-текст рекламы (без фото/виджета) или ''.
+    Если выбран виджет-реклама — inline-текст не используется.
     """
-    from database import get_setting, get_media, get_widget
+    from database import get_setting
+    if await get_setting("ad_enabled") != "1":
+        return ""
+    try:
+        wid = int(await get_setting("ad_widget_id") or 0)
+    except (TypeError, ValueError):
+        wid = 0
+    if wid:
+        return ""
+    return (await get_setting("ad_text")).strip()
+
+
+# Запоминаем id последнего рекламного виджета у пользователя,
+# чтобы не копить одинаковые сообщения при повторном открытии библиотеки.
+_ad_widget_msgs: dict = {}
+
+
+async def _send_ad_widget_once(bot: Bot, chat_id: int):
+    """Отправляет рекламный виджет при открытии библиотеки (предыдущий удаляет)."""
+    from database import get_setting, get_widget
+
+    # Сначала удаляем прошлый рекламный виджет этого пользователя
+    prev = _ad_widget_msgs.pop(chat_id, None)
+    if prev:
+        try:
+            await bot.delete_message(chat_id, prev)
+        except Exception:
+            pass
+
     if await get_setting("ad_enabled") != "1":
         return
-
-    # 1) Реклама-виджет (rich message)
     try:
-        ad_widget_id = int(await get_setting("ad_widget_id") or 0)
+        wid = int(await get_setting("ad_widget_id") or 0)
     except (TypeError, ValueError):
-        ad_widget_id = 0
-    if ad_widget_id:
-        w = await get_widget(ad_widget_id)
-        if w and w.get("is_active"):
-            from utils.rich import send_widget
-            await send_widget(
-                bot, chat_id,
-                html=w.get("html") or "",
-                photo_id=w.get("photo_id") or "",
-                button_text=w.get("button_text") or "",
-                button_url=w.get("button_url") or "",
-            )
-            return
-
-    # 2) Обычная реклама (текст + фото + кнопка)
-    ad_text = (await get_setting("ad_text")).strip()
-    ad_btn_text = (await get_setting("ad_button_text")).strip()
-    ad_btn_url = (await get_setting("ad_button_url")).strip()
-    media = await get_media("ad_photo")
-    photo = media.get("file_id") if media else ""
-    if not ad_text and not photo:
+        wid = 0
+    if not wid:
         return
-
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    markup = None
-    if ad_btn_text and ad_btn_url:
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=ad_btn_text, url=ad_btn_url)
-        ]])
+    w = await get_widget(wid)
+    if not (w and w.get("is_active")):
+        return
+    from utils.rich import send_widget
     try:
-        if photo:
-            await send_safe(bot, chat_id, ad_text or " ", photo=photo, reply_markup=markup)
-        else:
-            await send_safe(bot, chat_id, ad_text, reply_markup=markup)
+        msg = await send_widget(
+            bot, chat_id,
+            html=w.get("html") or "",
+            photo_id=w.get("photo_id") or "",
+            button_text=w.get("button_text") or "",
+            button_url=w.get("button_url") or "",
+        )
+        if msg is not None and getattr(msg, "message_id", None):
+            _ad_widget_msgs[chat_id] = msg.message_id
     except Exception as e:
-        logger.error("Не удалось отправить рекламу: %s", e)
+        logger.error("Не удалось отправить рекламный виджет: %s", e)
 
 
-async def _show_library(bot: Bot, chat_id: int, page: int, query: str = None):
+def _compose_library_text(title: str, base_text: str, is_search: bool,
+                          query: str, count: int, ad_text: str, ad_pos: str) -> str:
+    """Собирает текст библиотеки, встраивая рекламу сверху или снизу."""
+    if is_search:
+        header = (
+            f"<b>🔎 Поиск: {query or '—'}</b>\n\n"
+            + (f"Найдено: <b>{count}</b>" if count else "<i>Ничего не найдено.</i>")
+        )
+    else:
+        header = base_text + f"\n\n📦 Всего приложений: <b>{count}</b>"
+
+    if ad_text:
+        ad_block = f"<blockquote>📰 {ad_text}</blockquote>"
+        if ad_pos == "top":
+            return f"{ad_block}\n\n{header}"
+        return f"{header}\n\n{ad_block}"
+    return header
+
+
+async def _show_library(bot: Bot, chat_id: int, page: int, query: str = None,
+                        edit_message=None, send_ad_widget: bool = False):
     """
-    Показывает библиотеку. Если query задан — результаты поиска,
-    иначе — полный список приложений. Реклама — сверху/снизу по настройке.
-    При library_view = store — красивая витрина-виджет (rich message).
+    Показывает библиотеку одним сообщением.
+    - edit_message: если задано — редактируем это сообщение (без нового/рекламы-виджета).
+    - send_ad_widget: отправить рекламный виджет один раз (при открытии).
+    Реклама-текст встраивается в то же сообщение; кнопка — в клавиатуру.
     """
     from database import get_setting
     is_search = query is not None
+    view = await get_setting("library_view")
+    use_store = (view == "store") and not is_search and edit_message is None
 
     if is_search:
         files = await search_files(query, library_only=True)
     else:
         files = await get_library_files()
 
-    paged, total_pages = paginate(files, page, per_page=8)
+    # Витрина — всё в одном сообщении без пагинации
+    if use_store:
+        total_pages = 1
+        paged = files
+    else:
+        paged, total_pages = paginate(files, page, per_page=8)
 
     title = (await get_text("library_title")).strip() or "Библиотека приложений"
     text_tpl = await get_text("library_text")
     if not text_tpl.strip():
         text_tpl = "<b>{title}</b>\n\nВыберите приложение из списка ниже."
-    text = text_tpl.replace("{title}", title)
+    base_text = text_tpl.replace("{title}", title)
 
-    if is_search:
-        text = f"<b>🔎 Поиск: {query or '—'}</b>\n\n" + (
-            f"Найдено: <b>{len(files)}</b>" if files else "<i>Ничего не найдено.</i>"
-        )
-    else:
-        text += f"\n\n📦 Всего приложений: <b>{len(files)}</b>"
-
+    ad_text = await _ad_inline_text()
+    ad_pos = await get_setting("ad_position")
+    ad_button = await _get_ad_button()
     style = await get_button_style("button_style_library")
     search_enabled = (await get_setting("library_search_enabled")) != "0"
+
     kb = await library_keyboard(
         paged, page, total_pages, style=style,
         search_enabled=search_enabled and not is_search,
         is_search=is_search,
+        ad_button=ad_button,
     )
 
-    ad_pos = await get_setting("ad_position")
-    if ad_pos == "top":
-        await _send_library_ad(bot, chat_id)
-
-    view = await get_setting("library_view")
-    use_store = (view == "store") and not is_search
-
+    # Витрина: рекламный виджет один раз + красивое rich-сообщение
     if use_store:
-        # Красивая витрина-виджет со всеми приложениями
+        if send_ad_widget:
+            await _send_ad_widget_once(bot, chat_id)
         me = await bot.get_me()
         from utils.store import build_store_html, rich_to_telegram_html
-        subtitle = (await get_text("library_text")).strip()
-        subtitle = subtitle.replace("{title}", "").strip()
+        subtitle = base_text.replace(title, "").strip()
         store_html = build_store_html(files, title, subtitle, me.username)
-        fallback = rich_to_telegram_html(store_html) + "\n\n<i>Выберите приложение кнопкой ниже:</i>"
+        fallback = rich_to_telegram_html(store_html)
+        if ad_text:
+            fallback = f"{ad_text}\n\n{fallback}" if ad_pos == "top" else f"{fallback}\n\n{ad_text}"
         from utils.rich import send_widget
         await send_widget(bot, chat_id, store_html, fallback_text=fallback, reply_markup=kb)
-    else:
-        await send_safe(bot, chat_id, text, reply_markup=kb)
+        return
 
-    if ad_pos != "top":
-        await _send_library_ad(bot, chat_id)
+    text = _compose_library_text(title, base_text, is_search, query or "",
+                                 len(files), ad_text, ad_pos)
+
+    if edit_message is not None:
+        try:
+            await edit_message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+        except TelegramBadRequest as e:
+            if "message is not modified" not in str(e):
+                raise
+        return
+
+    if send_ad_widget:
+        await _send_ad_widget_once(bot, chat_id)
+
+    await send_safe(bot, chat_id, text, reply_markup=kb)
 
 
 @user_router.callback_query(LibraryCallback.filter(F.action == "page"))
 async def cq_library_page(callback: CallbackQuery, callback_data: LibraryCallback, bot: Bot):
+    """Переключение страницы — редактируем то же сообщение (без новых сообщений и рекламы)."""
     if await is_maintenance():
         await callback.answer()
         return
     await callback.answer()
-    try:
-        await callback.message.delete()
-    except Exception:
-        pass
-    await _show_library(bot, callback.from_user.id, page=callback_data.page)
+    await _show_library(bot, callback.from_user.id, page=callback_data.page,
+                        edit_message=callback.message)
 
 
 @user_router.callback_query(LibraryCallback.filter(F.action == "search"))

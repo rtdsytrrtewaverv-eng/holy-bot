@@ -83,20 +83,19 @@ def start_keyboard(is_admin: bool = False, library_button_text: str = "Библ�
 
 
 async def library_keyboard(files: list, page: int, total_pages: int, style: str = None,
-                           search_enabled: bool = True, is_search: bool = False):
-    """Клавиатура списка приложений в библиотеке (с поиском и навигацией)."""
-    from utils.ui import format_date
+                           search_enabled: bool = True, is_search: bool = False,
+                           ad_button: tuple = None):
+    """
+    Клавиатура списка приложений в библиотеке (поиск + навигация).
+    ad_button — опциональная кнопка рекламы (text, url), добавляется снизу.
+    """
     builder = InlineKeyboardBuilder()
     for f in files:
         label = (f.get("title") or f.get("slug") or "").strip()
         if len(label) > 40:
             label = label[:37] + "..."
-        upd = format_date(f.get("updated_at"))
-        text = f"📦 {label}"
-        if upd:
-            text += f"  ·  🔄 {upd}"
         builder.button(
-            text=text,
+            text=f"📦 {label}",
             callback_data=LibraryCallback(action="show", file_id=f["id"]),
             style=style
         )
@@ -118,6 +117,9 @@ async def library_keyboard(files: list, page: int, total_pages: int, style: str 
             ),
             width=3
         )
+
+    if ad_button:
+        builder.row(InlineKeyboardButton(text=ad_button[0], url=ad_button[1]))
 
     if search_enabled:
         builder.button(
