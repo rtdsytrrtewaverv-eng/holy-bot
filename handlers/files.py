@@ -24,7 +24,7 @@ from keyboards.files_kb import (
     files_menu, file_list_kb, file_detail_kb, file_edit_fields_kb,
     file_confirm_delete_kb, batch_collecting_kb, file_items_kb, item_add_done_kb,
 )
-from utils.ui import toast, breadcrumb, paginate, sanitize_slug
+from utils.ui import toast, breadcrumb, paginate, sanitize_slug, format_date
 from utils.files import extract_file, send_file, file_display_name
 from utils import formatting as fmt
 
@@ -45,6 +45,16 @@ async def _file_detail_text(file_data: dict) -> str:
         files_line = f"📦 <b>Вложений:</b> {items_count}"
     else:
         files_line = "📦 <b>Вложений:</b> нет"
+    created = format_date(file_data.get("created_at"))
+    updated = format_date(file_data.get("updated_at"), with_time=True)
+    dates_line = ""
+    if created or updated:
+        parts = []
+        if created:
+            parts.append(f"📅 Загружено: {created}")
+        if updated:
+            parts.append(f"🔄 Обновлено: {updated}")
+        dates_line = "\n".join(parts) + "\n"
     return (
         f"<b>🏠 › 📁 Файлы › 📄 {fmt.escape(file_data['title'] or file_data['slug'])}</b>\n\n"
         f"📝 <b>Название:</b> {fmt.escape(file_data['title']) or '—'}\n"
@@ -56,6 +66,7 @@ async def _file_detail_text(file_data: dict) -> str:
         f"🖼 <b>Обложка:</b> {has_img}\n"
         f"📚 <b>В библиотеке:</b> {in_lib}\n"
         f"📥 <b>Скачиваний:</b> {file_data['downloads']}\n"
+        f"{dates_line}"
     )
 
 

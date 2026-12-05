@@ -67,3 +67,22 @@ class UserSearchStates(StatesGroup):
 
 class BackupStates(StatesGroup):
     waiting_file = State()
+
+
+class LibrarySearchStates(StatesGroup):
+    query = State()
+
+
+class AdStates(StatesGroup):
+    text = State()
+    button_text = State()
+    button_url = State()
+    photo = State()
+
+
+class WidgetStates(StatesGroup):
+    title = State()
+    html = State()
+    photo = State()
+    button_text = State()
+    button_url = State()

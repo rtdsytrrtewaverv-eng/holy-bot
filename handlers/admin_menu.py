@@ -103,6 +103,9 @@ async def cq_admin_menu(callback: CallbackQuery, callback_data: MenuCallback):
     elif action == "settings":
         from handlers.settings import settings_menu_handler
         await settings_menu_handler(callback)
+    elif action == "widgets":
+        from handlers.widgets import widgets_menu_handler
+        await widgets_menu_handler(callback)
     elif action == "backup":
         from handlers.backup import backup_menu_handler
         await backup_menu_handler(callback)

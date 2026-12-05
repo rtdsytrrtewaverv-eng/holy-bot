@@ -49,10 +49,14 @@ async def settings_menu_handler(callback: CallbackQuery):
     sub_req = await get_setting("subscribe_required")
     maint = await get_setting("maintenance_mode")
     lib = await get_setting("library_enabled")
+    search = await get_setting("library_search_enabled")
+    ad = await get_setting("ad_enabled")
 
     sub_status = "✅ Включена" if sub_req == "1" else "❌ Выключена"
     maint_status = "🚧 Включены" if maint == "1" else "✅ Выключены"
     lib_status = "✅ Включена" if lib != "0" else "❌ Выключена"
+    search_status = "✅ Включён" if search != "0" else "❌ Выключен"
+    ad_status = "✅ Включена" if ad == "1" else "❌ Выключена"
 
     text = (
         f"{breadcrumb('🏠', '⚙️ Настройки')}\n\n"
@@ -60,6 +64,8 @@ async def settings_menu_handler(callback: CallbackQuery):
         f"🔒 <b>Проверка подписки:</b> {sub_status}\n"
         f"🚧 <b>Тех.работы:</b> {maint_status}\n"
         f"📚 <b>Библиотека:</b> {lib_status}\n"
+        f"🔎 <b>Поиск в библиотеке:</b> {search_status}\n"
+        f"📰 <b>Реклама:</b> {ad_status}\n"
         f"━━━━━━━━━━━━━━━━\n"
         f"<i>Библиотека доступна только подписчикам указанных каналов.</i>"
     )
@@ -68,6 +74,8 @@ async def settings_menu_handler(callback: CallbackQuery):
     builder.button(text="🔒 Вкл/Выкл подписку", callback_data=SettingsCallback(action="toggle_subscribe"))
     builder.button(text="🚧 Вкл/Выкл тех.работы", callback_data=SettingsCallback(action="toggle_maintenance"))
     builder.button(text="📚 Вкл/Выкл библиотеку", callback_data=SettingsCallback(action="toggle_library"))
+    builder.button(text="🔎 Вкл/Выкл поиск", callback_data=SettingsCallback(action="toggle_search"))
+    builder.button(text="📰 Реклама в библиотеке", callback_data=SettingsCallback(action="ads"))
     builder.button(text="🎨 Цвета кнопок", callback_data=SettingsCallback(action="styles"))
     builder.button(text="➕ Добавить админа", callback_data=SettingsCallback(action="add_admin"))
     builder.attach(back_and_menu("admin"))
@@ -196,6 +204,25 @@ async def cq_toggle_library(callback: CallbackQuery):
     await set_setting("library_enabled", new_val)
     await callback.answer(f"✅ Библиотека {'включена' if new_val == '1' else 'выключена'}", show_alert=True)
     await settings_menu_handler(callback)
+
+
+@settings_router.callback_query(SettingsCallback.filter(F.action == "toggle_search"))
+async def cq_toggle_search(callback: CallbackQuery):
+    if not await is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа", show_alert=True)
+        return
+
+    current = await get_setting("library_search_enabled")
+    new_val = "0" if current != "0" else "1"
+    await set_setting("library_search_enabled", new_val)
+    await callback.answer(f"✅ Поиск {'включён' if new_val == '1' else 'выключен'}", show_alert=True)
+    await settings_menu_handler(callback)
+
+
+@settings_router.callback_query(SettingsCallback.filter(F.action == "ads"))
+async def cq_ads(callback: CallbackQuery):
+    from handlers.ads import ads_menu_handler
+    await ads_menu_handler(callback)
 
 
 @settings_router.callback_query(SettingsCallback.filter(F.action == "add_admin"))

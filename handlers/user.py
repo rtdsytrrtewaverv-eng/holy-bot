@@ -7,7 +7,7 @@ import logging
 
 from aiogram import Router, F, Bot
 from aiogram.types import Message, CallbackQuery
-from aiogram.filters import Command, CommandStart, CommandObject
+from aiogram.filters import Command, CommandStart, CommandObject, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 
@@ -16,7 +16,7 @@ from database import (
     increment_file_downloads, increment_downloads,
     is_maintenance, is_subscribe_required, is_admin,
     get_library_files, is_library_enabled,
-    get_button_style, get_file_items,
+    get_button_style, get_file_items, search_files,
 )
 from callbacks import SubsCallback, DownloadCallback, LibraryCallback
 from keyboards.user_kb import (
@@ -24,9 +24,10 @@ from keyboards.user_kb import (
     library_keyboard,
 )
 from utils.subscription import check_subscription
-from utils.ui import normalize_slug_arg, paginate
+from utils.ui import normalize_slug_arg, paginate, format_date
 from utils.files import send_file
 from utils.formatting import send_safe
+from states import LibrarySearchStates
 from config import DEFAULT_HOWTO_URL
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,12 @@ async def deliver_file(bot: Bot, chat_id: int, file_data: dict, user_id: int):
     else:
         conf_text = None
 
+    # Дата обновления приложения (если есть)
+    updated = format_date(file_data.get("updated_at"))
+    if updated:
+        line = f"📅 Обновлено: {updated}"
+        conf_text = f"{conf_text}\n\n<i>{line}</i>" if conf_text else f"<i>{line}</i>"
+
     # 3) Отправляем текст с кнопками (или только кнопки, если текста нет)
     howto_style = await get_button_style("button_style_howto")
     back_style = await get_button_style("button_style_back")
@@ -429,8 +436,47 @@ async def cq_library_open(callback: CallbackQuery, bot: Bot):
     await _show_library(bot, user_id, page=0)
 
 
-async def _show_library(bot: Bot, chat_id: int, page: int):
-    files = await get_library_files()
+async def _send_library_ad(bot: Bot, chat_id: int):
+    """Отправляет рекламный блок в библиотеке, если он включён."""
+    from database import get_setting, get_media
+    if await get_setting("ad_enabled") != "1":
+        return
+    ad_text = (await get_setting("ad_text")).strip()
+    ad_btn_text = (await get_setting("ad_button_text")).strip()
+    ad_btn_url = (await get_setting("ad_button_url")).strip()
+    media = await get_media("ad_photo")
+    photo = media.get("file_id") if media else ""
+    if not ad_text and not photo:
+        return
+
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    markup = None
+    if ad_btn_text and ad_btn_url:
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=ad_btn_text, url=ad_btn_url)
+        ]])
+    try:
+        if photo:
+            await send_safe(bot, chat_id, ad_text or " ", photo=photo, reply_markup=markup)
+        else:
+            await send_safe(bot, chat_id, ad_text, reply_markup=markup)
+    except Exception as e:
+        logger.error("Не удалось отправить рекламу: %s", e)
+
+
+async def _show_library(bot: Bot, chat_id: int, page: int, query: str = None):
+    """
+    Показывает библиотеку. Если query задан — результаты поиска,
+    иначе — полный список приложений. Реклама — сверху/снизу по настройке.
+    """
+    from database import get_setting
+    is_search = query is not None
+
+    if is_search:
+        files = await search_files(query, library_only=True)
+    else:
+        files = await get_library_files()
+
     paged, total_pages = paginate(files, page, per_page=8)
 
     title = (await get_text("library_title")).strip() or "Библиотека приложений"
@@ -439,9 +485,29 @@ async def _show_library(bot: Bot, chat_id: int, page: int):
         text_tpl = "<b>{title}</b>\n\nВыберите приложение из списка ниже."
     text = text_tpl.replace("{title}", title)
 
+    if is_search:
+        text = f"<b>🔎 Поиск: {query or '—'}</b>\n\n" + (
+            f"Найдено: <b>{len(files)}</b>" if files else "<i>Ничего не найдено.</i>"
+        )
+    else:
+        text += f"\n\n📦 Всего приложений: <b>{len(files)}</b>"
+
     style = await get_button_style("button_style_library")
-    kb = await library_keyboard(paged, page, total_pages, style=style)
+    search_enabled = (await get_setting("library_search_enabled")) != "0"
+    kb = await library_keyboard(
+        paged, page, total_pages, style=style,
+        search_enabled=search_enabled and not is_search,
+        is_search=is_search,
+    )
+
+    ad_pos = await get_setting("ad_position")
+    if ad_pos == "top":
+        await _send_library_ad(bot, chat_id)
+
     await send_safe(bot, chat_id, text, reply_markup=kb)
+
+    if ad_pos != "top":
+        await _send_library_ad(bot, chat_id)
 
 
 @user_router.callback_query(LibraryCallback.filter(F.action == "page"))
@@ -455,6 +521,39 @@ async def cq_library_page(callback: CallbackQuery, callback_data: LibraryCallbac
     except Exception:
         pass
     await _show_library(bot, callback.from_user.id, page=callback_data.page)
+
+
+@user_router.callback_query(LibraryCallback.filter(F.action == "search"))
+async def cq_library_search(callback: CallbackQuery, state: FSMContext):
+    """Запуск поиска по библиотеке."""
+    await callback.answer()
+    await state.set_state(LibrarySearchStates.query)
+    await callback.message.edit_text(
+        "<b>🔎 Поиск приложений</b>\n\n"
+        "Введите название приложения.\n"
+        "Поиск идёт по названию, описанию и ссылке (slug).\n\n"
+        "Используйте /cancel для отмены.",
+        parse_mode="HTML"
+    )
+
+
+@user_router.message(Command("cancel"), StateFilter(LibrarySearchStates))
+async def cmd_cancel_library_search(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("🚫 Поиск отменён.")
+
+
+@user_router.message(LibrarySearchStates.query)
+async def library_search_query(message: Message, state: FSMContext, bot: Bot):
+    """Обрабатывает поисковый запрос."""
+    query = (message.text or "").strip()
+    await state.clear()
+    if not query:
+        await message.answer("❌ Пустой запрос. Попробуйте снова.")
+        return
+    if not await _check_subscription_or_deny(bot, message.chat.id, message.from_user.id):
+        return
+    await _show_library(bot, message.chat.id, page=0, query=query)
 
 
 @user_router.callback_query(LibraryCallback.filter(F.action == "show"))

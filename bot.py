@@ -57,6 +57,8 @@ from handlers.broadcast import broadcast_router
 from handlers.users import users_router
 from handlers.settings import settings_router
 from handlers.backup import backup_router
+from handlers.ads import ads_router
+from handlers.widgets import widgets_router
 
 dp.include_router(user_router)
 dp.include_router(admin_menu_router)
@@ -67,6 +69,8 @@ dp.include_router(stats_router)
 dp.include_router(broadcast_router)
 dp.include_router(users_router)
 dp.include_router(settings_router)
+dp.include_router(ads_router)
+dp.include_router(widgets_router)
 dp.include_router(backup_router)
 
 

@@ -16,6 +16,7 @@ def admin_main_menu():
         ("💬 Тексты и медиа", "texts"),
         ("📣 Рассылка", "broadcast"),
         ("👥 Пользователи", "users_list"),
+        ("📰 Виджеты", "widgets"),
         ("⚙️ Настройки", "settings"),
         ("💾 Бэкап", "backup"),
     ]

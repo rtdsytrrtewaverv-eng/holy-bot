@@ -43,7 +43,9 @@ async def init_db():
                 title       TEXT DEFAULT '',
                 description TEXT DEFAULT '',
                 howto_url   TEXT DEFAULT '',
-                downloads   INTEGER DEFAULT 0
+                downloads   INTEGER DEFAULT 0,
+                created_at  TEXT DEFAULT (datetime('now')),
+                updated_at  TEXT DEFAULT (datetime('now'))
             );
 
             CREATE TABLE IF NOT EXISTS channels (
@@ -91,6 +93,17 @@ async def init_db():
                 title        TEXT DEFAULT '',
                 sort_order   INTEGER DEFAULT 0,
                 FOREIGN KEY(file_id) REFERENCES files(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS widgets (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                title       TEXT DEFAULT '',
+                html        TEXT DEFAULT '',
+                photo_id    TEXT DEFAULT '',
+                button_text TEXT DEFAULT '',
+                button_url  TEXT DEFAULT '',
+                is_active   INTEGER DEFAULT 1,
+                created_at  TEXT DEFAULT (datetime('now'))
             );
         """)
         await db.commit()
@@ -175,6 +188,15 @@ async def init_db():
         await _add_column_if_missing(db, "files", "emoji", "TEXT DEFAULT ''")
         await _add_column_if_missing(db, "files", "in_library", "INTEGER DEFAULT 1")
         await _add_column_if_missing(db, "files", "sort_order", "INTEGER DEFAULT 0")
+        await _add_column_if_missing(db, "files", "created_at", "TEXT DEFAULT ''")
+        await _add_column_if_missing(db, "files", "updated_at", "TEXT DEFAULT ''")
+        # Для старых записей без даты — проставим текущую
+        await db.execute(
+            "UPDATE files SET created_at = datetime('now') WHERE created_at IS NULL OR created_at = ''"
+        )
+        await db.execute(
+            "UPDATE files SET updated_at = created_at WHERE updated_at IS NULL OR updated_at = ''"
+        )
 
         # Миграция: убираем старый шаблон «Подписка подтверждена!» из выдачи,
         # чтобы у тех, кто уже подписан, не показывался лишний текст.
@@ -203,11 +225,22 @@ async def init_db():
             "button_style_library": "primary",     # цвет кнопок библиотеки
             "button_style_back": "primary",        # цвет кнопки «Главное меню»
             "library_enabled": "1",
+            "library_search_enabled": "1",         # поиск в библиотеке
+            # Реклама в библиотеке
+            "ad_enabled": "0",
+            "ad_text": "",
+            "ad_button_text": "",
+            "ad_button_url": "",
+            "ad_position": "top",                  # top | bottom
         }
         for k, v in style_defaults.items():
             await db.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v)
             )
+        # Медиа рекламы
+        await db.execute(
+            "INSERT OR IGNORE INTO medias(key, file_id, type) VALUES ('ad_photo', '', 'photo')"
+        )
         await db.commit()
     finally:
         await db.close()
@@ -467,7 +500,8 @@ async def update_file_field(file_id: int, field: str, value):
     db = await get_db()
     try:
         await db.execute(
-            f"UPDATE files SET {field} = ? WHERE id = ?", (value, file_id)
+            "UPDATE files SET {} = ?, updated_at = datetime('now') WHERE id = ?".format(field),
+            (value, file_id)
         )
         await db.commit()
     finally:
@@ -475,15 +509,45 @@ async def update_file_field(file_id: int, field: str, value):
 
 
 async def update_file(entry_id: int, **kwargs):
-    """Обновление полей файла (entry_id — id записи, kwargs — поля)."""
+    """Обновление полей файла (entry_id — id записи, kwargs — поля).
+    Автоматически проставляет updated_at."""
     if not kwargs:
         return
+    kwargs.pop("updated_at", None)
     set_clause = ", ".join(f"{k} = ?" for k in kwargs)
     values = list(kwargs.values()) + [entry_id]
     db = await get_db()
     try:
-        await db.execute(f"UPDATE files SET {set_clause} WHERE id = ?", values)
+        await db.execute(
+            f"UPDATE files SET {set_clause}, updated_at = datetime('now') WHERE id = ?",
+            values
+        )
         await db.commit()
+    finally:
+        await db.close()
+
+
+async def search_files(query: str, library_only: bool = False, limit: int = 30):
+    """Поиск приложений по названию, описанию и slug (без учёта регистра)."""
+    q = (query or "").strip().lower()
+    db = await get_db()
+    try:
+        where = []
+        params = []
+        if library_only:
+            where.append("in_library = 1")
+        if q:
+            where.append("(LOWER(title) LIKE ? OR LOWER(description) LIKE ? OR LOWER(slug) LIKE ?)")
+            like = f"%{q}%"
+            params.extend([like, like, like])
+        sql = "SELECT * FROM files"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY sort_order ASC, id DESC LIMIT ?"
+        params.append(limit)
+        cur = await db.execute(sql, params)
+        rows = await cur.fetchall()
+        return [dict(r) for r in rows]
     finally:
         await db.close()
 
@@ -898,6 +962,78 @@ async def backup_stats() -> dict:
             "library": await _count("SELECT COUNT(*) FROM files WHERE in_library = 1"),
             "channels": await _count("SELECT COUNT(*) FROM channels"),
             "users": await _count("SELECT COUNT(*) FROM users"),
+            "widgets": await _count("SELECT COUNT(*) FROM widgets"),
         }
+    finally:
+        await db.close()
+
+
+# ═══════════════════════════════════════════════════════════
+# HTML-ВИДЖЕТЫ (rich messages)
+# ═══════════════════════════════════════════════════════════
+
+async def add_widget(title: str, html: str, photo_id: str = "",
+                     button_text: str = "", button_url: str = "") -> int:
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "INSERT INTO widgets(title, html, photo_id, button_text, button_url) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (title, html, photo_id, button_text, button_url)
+        )
+        await db.commit()
+        return cur.lastrowid
+    finally:
+        await db.close()
+
+
+async def get_widgets():
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT * FROM widgets ORDER BY id DESC")
+        rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        await db.close()
+
+
+async def get_widget(widget_id: int):
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT * FROM widgets WHERE id = ?", (widget_id,))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        await db.close()
+
+
+async def update_widget(widget_id: int, **kwargs):
+    if not kwargs:
+        return
+    set_clause = ", ".join(f"{k} = ?" for k in kwargs)
+    values = list(kwargs.values()) + [widget_id]
+    db = await get_db()
+    try:
+        await db.execute(f"UPDATE widgets SET {set_clause} WHERE id = ?", values)
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def delete_widget(widget_id: int):
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM widgets WHERE id = ?", (widget_id,))
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_active_widgets():
+    db = await get_db()
+    try:
+        cur = await db.execute("SELECT * FROM widgets WHERE is_active = 1 ORDER BY id DESC")
+        rows = await cur.fetchall()
+        return [dict(r) for r in rows]
     finally:
         await db.close()

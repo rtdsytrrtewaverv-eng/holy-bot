@@ -15,6 +15,39 @@ def divider() -> str:
     return "━━━━━━━━━━━━━━━━"
 
 
+_MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн",
+           "июл", "авг", "сен", "окт", "ноя", "дек"]
+
+
+def format_date(value, with_time: bool = False) -> str:
+    """
+    Форматирует дату из SQLite ('YYYY-MM-DD HH:MM:SS') в читаемый вид.
+    Возвращает '12 мар 2026' или '' при ошибке.
+    """
+    if not value:
+        return ""
+    s = str(value).strip()
+    # SQLite datetime('now') → 'YYYY-MM-DD HH:MM:SS'
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})", s)
+    if m:
+        y, mo, d, hh, mm = m.groups()
+        try:
+            mon = _MONTHS[int(mo) - 1]
+        except (ValueError, IndexError):
+            mon = mo
+        base = f"{int(d)} {mon} {y}"
+        return f"{base}, {hh}:{mm}" if with_time else base
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        y, mo, d = m.groups()
+        try:
+            mon = _MONTHS[int(mo) - 1]
+        except (ValueError, IndexError):
+            mon = mo
+        return f"{int(d)} {mon} {y}"
+    return s
+
+
 def sanitize_slug(slug: str) -> str:
     """
     Приводит slug к формату, допустимому в Telegram deep-link (?start=).

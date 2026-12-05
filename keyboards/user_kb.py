@@ -82,15 +82,21 @@ def start_keyboard(is_admin: bool = False, library_button_text: str = "Библ�
     return builder.as_markup()
 
 
-async def library_keyboard(files: list, page: int, total_pages: int, style: str = None):
-    """Клавиатура списка приложений в библиотеке."""
+async def library_keyboard(files: list, page: int, total_pages: int, style: str = None,
+                           search_enabled: bool = True, is_search: bool = False):
+    """Клавиатура списка приложений в библиотеке (с поиском и навигацией)."""
+    from utils.ui import format_date
     builder = InlineKeyboardBuilder()
     for f in files:
         label = (f.get("title") or f.get("slug") or "").strip()
         if len(label) > 40:
             label = label[:37] + "..."
+        upd = format_date(f.get("updated_at"))
+        text = f"📦 {label}"
+        if upd:
+            text += f"  ·  🔄 {upd}"
         builder.button(
-            text=label,
+            text=text,
             callback_data=LibraryCallback(action="show", file_id=f["id"]),
             style=style
         )
@@ -112,8 +118,20 @@ async def library_keyboard(files: list, page: int, total_pages: int, style: str 
             ),
             width=3
         )
+
+    if search_enabled:
+        builder.button(
+            text="🔎 Поиск",
+            callback_data=LibraryCallback(action="search"),
+            style=style
+        )
+    if is_search:
+        builder.button(
+            text="⬅️ Все приложения",
+            callback_data=LibraryCallback(action="open")
+        )
     builder.button(
-        text="Главное меню",
+        text="🏠 Главное меню",
         callback_data=SubsCallback(action="main_menu", slug="")
     )
     return builder.as_markup()

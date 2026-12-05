@@ -58,12 +58,24 @@ class BroadcastCallback(CallbackData, prefix="bc"):
 
 class SettingsCallback(CallbackData, prefix="set"):
     """Настройки."""
-    action: str  # toggle_subscribe, toggle_maintenance, add_admin, styles, style_main, style_file, style_howto, page
+    action: str  # toggle_subscribe, toggle_maintenance, add_admin, styles, style_*, ads, ad_*, page
+
+
+class AdCallback(CallbackData, prefix="ad"):
+    """Реклама в библиотеке."""
+    action: str  # menu, toggle, edit_text, edit_button, edit_url, edit_photo, position, preview
+    value: str = ""
+
+
+class WidgetCallback(CallbackData, prefix="wdg"):
+    """HTML-виджеты (rich messages)."""
+    action: str  # menu, add, edit, send, delete, preview, toggle
+    widget_id: int = 0
 
 
 class LibraryCallback(CallbackData, prefix="lib"):
     """Библиотека приложений."""
-    action: str  # open, page, show, download
+    action: str  # open, page, show, download, search, clear, back
     file_id: int = 0
     page: int = 0
 
